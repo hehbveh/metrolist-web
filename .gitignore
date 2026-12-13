@@ -96,3 +96,5 @@ HANDOFF.md
 .opencode
 .mcp.json
 /*.flatpak
+web/.deps/
+web/.kotlin/
