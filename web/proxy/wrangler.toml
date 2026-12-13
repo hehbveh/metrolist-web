@@ -1,0 +1,7 @@
+name = "metrolist-web-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Comma-separated origins that may use the proxy. http://localhost and http://127.0.0.1 are always allowed.
+ALLOWED_ORIGINS = "https://hehbveh.github.io"

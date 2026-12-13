@@ -1,0 +1,57 @@
+name: Web (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - shared/src/commonMain/**
+      - shared/src/skikoMain/**
+      - gradle/**
+      - gradle.properties
+      - .github/workflows/web-pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Fetch library sources
+        run: web/scripts/fetch-deps.sh
+      - name: Build
+        run: ./gradlew -p web :app:wasmJsBrowserDistribution
+      - name: Configure proxy
+        env:
+          METROLIST_PROXY_URL: ${{ vars.METROLIST_PROXY_URL }}
+        run: |
+          node -e 'process.stdout.write("window.METROLIST_DEFAULT_PROXY = " + JSON.stringify(process.env.METROLIST_PROXY_URL || "") + ";\n")' \
+            > web/app/build/dist/wasmJs/productionExecutable/config.js
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: web/app/build/dist/wasmJs/productionExecutable
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

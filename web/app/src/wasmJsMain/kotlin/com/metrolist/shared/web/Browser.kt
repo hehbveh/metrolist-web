@@ -123,3 +123,36 @@ internal fun secureRandom(size: Int): ByteArray {
 }
 
 internal fun String.splitList(): List<String> = split(',').filter(String::isNotBlank)
+
+/** Opens the system share sheet when the browser has one, otherwise copies the text. */
+internal fun shareOrCopyText(text: String): Unit =
+    js(
+        "(function(t){ if (navigator.share) { navigator.share({ text: t }).catch(function(){}); } " +
+            "else if (navigator.clipboard) { navigator.clipboard.writeText(t).catch(function(){}); } })(text)",
+    )
+
+internal fun copyTextToClipboard(text: String): Boolean =
+    js("(function(t){ if (!navigator.clipboard || !window.isSecureContext) return false; navigator.clipboard.writeText(t).catch(function(){}); return true; })(text)")
+
+internal fun formatMonthYear(
+    tag: String,
+    epochMillis: Double,
+): String = js("new Intl.DateTimeFormat(tag || undefined, { year: 'numeric', month: 'long' }).format(new Date(epochMillis))")
+
+internal fun formatTimeOfDay(
+    tag: String,
+    epochMillis: Double,
+): String = js("new Intl.DateTimeFormat(tag || undefined, { timeStyle: 'medium' }).format(new Date(epochMillis))")
+
+internal fun languageDisplayName(
+    displayTag: String,
+    code: String,
+): String = js("(function(){ try { return new Intl.DisplayNames([displayTag || undefined], { type: 'language' }).of(code) || code; } catch (e) { return code; } })()")
+
+internal fun regionDisplayName(
+    displayTag: String,
+    code: String,
+): String = js("(function(){ try { return new Intl.DisplayNames([displayTag || undefined], { type: 'region' }).of(code) || code; } catch (e) { return code; } })()")
+
+/** Removes the static loading screen that index.html shows while the module downloads. */
+internal fun hideLoadingScreen(): Unit = js("(function(){ const el = document.getElementById('loading'); if (el) el.remove(); })()")

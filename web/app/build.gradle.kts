@@ -183,6 +183,12 @@ val webPortableSources =
         into(layout.buildDirectory.dir("generated/source/portable/kotlin"))
     }
 
+val webIcon =
+    tasks.register<Copy>("webIcon") {
+        from(rootDir.resolve("../desktopApp/src/desktopMain/resources/logo.png")) { rename { "icon.png" } }
+        into(layout.buildDirectory.dir("generated/webResources"))
+    }
+
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
@@ -240,6 +246,7 @@ kotlin {
         }
         wasmJsMain {
             kotlin.srcDir(webPortableSources)
+            resources.srcDir(webIcon)
             dependencies {
                 implementation("io.ktor:ktor-client-js:${libs.versions.ktor.get()}")
                 implementation("io.coil-kt.coil3:coil-network-ktor3:${libs.versions.coil.get()}")

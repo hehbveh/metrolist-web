@@ -2,6 +2,9 @@
 
 package com.metrolist.shared.web
 
+import kotlin.math.abs
+import kotlin.math.sin
+
 // SubtleCrypto digests are async-only, while the shared crypto API is synchronous.
 
 internal fun md5(input: ByteArray): ByteArray {
@@ -12,7 +15,7 @@ internal fun md5(input: ByteArray): ByteArray {
             4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
             6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
         )
-    val table = IntArray(64) { i -> (kotlin.math.abs(kotlin.math.sin((i + 1).toDouble())) * 4294967296.0).toLong().toInt() }
+    val table = IntArray(64) { i -> (abs(sin((i + 1).toDouble())) * 4294967296.0).toLong().toInt() }
     val padded = pad(input, littleEndianLength = true)
     var a0 = 0x67452301
     var b0 = 0xEFCDAB89.toInt()

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>Metrolist</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #121212; color: #e6e1e5; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    #loading, #setup { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; box-sizing: border-box; text-align: center; }
+    #loading img { width: 96px; height: 96px; border-radius: 24px; }
+    .spinner { width: 36px; height: 36px; border: 3px solid #49454f; border-top-color: #d0bcff; border-radius: 50%; animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #setup { display: none; max-width: 560px; margin: 0 auto; }
+    #setup h1 { font-size: 22px; margin: 0; }
+    #setup p { margin: 0; line-height: 1.5; color: #cac4d0; }
+    #setup code { background: #2b2930; padding: 2px 6px; border-radius: 6px; }
+    #setup form { display: flex; gap: 8px; width: 100%; }
+    #setup input { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid #49454f; background: #1d1b20; color: inherit; font-size: 15px; }
+    #setup button { padding: 12px 20px; border-radius: 12px; border: 0; background: #d0bcff; color: #381e72; font-weight: 600; font-size: 15px; cursor: pointer; }
+    #setup a { color: #d0bcff; }
+    #error { color: #f2b8b5; display: none; }
+  </style>
+  <script src="config.js"></script>
+  <script src="proxy.js"></script>
+</head>
+<body>
+  <div id="loading">
+    <img src="icon.png" alt="">
+    <div class="spinner"></div>
+    <p id="error"></p>
+  </div>
+  <div id="setup">
+    <h1>Metrolist needs a proxy</h1>
+    <p>YouTube blocks requests from other websites, so the web version sends them through a small proxy that you host.
+      Deploy <code>web/proxy/worker.js</code> to Cloudflare Workers or Deno, then enter its URL.</p>
+    <form id="setup-form">
+      <input id="setup-url" type="url" placeholder="https://metrolist-web-proxy.example.workers.dev" required>
+      <button type="submit">Save</button>
+    </form>
+    <p><a href="https://github.com/hehbveh/metrolist-web/blob/main/web/README.md">Setup instructions</a></p>
+  </div>
+  <script>
+    (function () {
+      function showError(message) {
+        const error = document.getElementById("error");
+        error.textContent = message;
+        error.style.display = "block";
+        document.querySelector("#loading .spinner").style.display = "none";
+      }
+      if (!window.metrolistProxyBase) {
+        document.getElementById("loading").style.display = "none";
+        document.getElementById("setup").style.display = "flex";
+        document.getElementById("setup-form").addEventListener("submit", function (event) {
+          event.preventDefault();
+          window.metrolistSetProxy(document.getElementById("setup-url").value);
+          location.reload();
+        });
+        return;
+      }
+      // Kotlin/Wasm needs WebAssembly garbage collection (Chrome 119, Firefox 120, Safari 18.2).
+      const gcProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 95, 1, 120, 0]);
+      if (typeof WebAssembly !== "object" || !WebAssembly.validate(gcProbe)) {
+        showError("This browser is too old to run Metrolist. Update to a current version of Chrome, Firefox, Edge or Safari.");
+        return;
+      }
+      window.addEventListener("error", function (event) { if (document.getElementById("loading")) showError(String(event.message || event.error)); });
+      window.addEventListener("unhandledrejection", function (event) { if (document.getElementById("loading")) showError(String(event.reason)); });
+      const script = document.createElement("script");
+      script.src = "metrolist.js";
+      document.body.appendChild(script);
+    })();
+  </script>
+</body>
+</html>
