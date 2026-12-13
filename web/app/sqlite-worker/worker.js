@@ -37,9 +37,10 @@ function toTransferable(value) {
 function step(sqlite3, entry, bindings) {
   const { stmt } = entry;
   stmt.reset(true);
-  for (let index = 1; index <= stmt.parameterCount; index++) {
+  // The driver sends bindings as a 0-based array; SQLite parameters are 1-based.
+  for (let index = 0; index < stmt.parameterCount; index++) {
     const value = bindings[index];
-    stmt.bind(index, value === undefined ? null : value);
+    stmt.bind(index + 1, value === undefined ? null : value);
   }
   const columnCount = stmt.columnCount;
   const rows = [];
@@ -75,15 +76,27 @@ async function handle(request) {
     case 'prepare': {
       const db = databases.get(request.databaseId);
       if (!db) throw new Error('Unknown database ' + request.databaseId);
-      const stmt = db.prepare(request.sql);
+      let stmt;
+      try {
+        stmt = db.prepare(request.sql);
+      } catch (error) {
+        throw new Error(String((error && error.message) || error) + ' [' + request.sql + ']');
+      }
       const statementId = nextStatementId++;
-      statements.set(statementId, { stmt, databaseId: request.databaseId });
-      return { statementId, parameterCount: stmt.parameterCount, columnNames: stmt.getColumnNames() };
+      statements.set(statementId, { stmt, databaseId: request.databaseId, sql: request.sql });
+      // Stmt.getColumnNames() throws for statements without result columns (INSERT, UPDATE, ...).
+      const columnNames = [];
+      for (let column = 0; column < stmt.columnCount; column++) columnNames.push(stmt.getColumnName(column));
+      return { statementId, parameterCount: stmt.parameterCount, columnNames };
     }
     case 'step': {
       const entry = statements.get(request.statementId);
       if (!entry) throw new Error('Unknown statement ' + request.statementId);
-      return step(runtime.sqlite3, entry, request.bindings);
+      try {
+        return step(runtime.sqlite3, entry, request.bindings);
+      } catch (error) {
+        throw new Error(String((error && error.message) || error) + ' [' + entry.sql + ']');
+      }
     }
     case 'close': {
       if (request.statementId != null) {
