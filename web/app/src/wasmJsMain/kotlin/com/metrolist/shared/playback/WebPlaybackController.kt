@@ -24,6 +24,7 @@ import com.metrolist.shared.youtube.playback.StreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,8 +37,9 @@ import kotlin.time.Clock
 import kotlin.time.TimeSource
 
 /**
- * Plays the queue through one HTMLAudioElement. Streams are resolved by the shared resolver as plain files
- * (no SABR or HLS, which the element cannot play) and fetched through the CORS proxy configured in index.html.
+ * Plays the queue through two HTMLAudioElement decks: the active one plays the current song while the other prepares
+ * the next, so tracks can crossfade or follow without a resolve gap. Streams are resolved by the shared resolver as
+ * plain files (no SABR or HLS, which the element cannot play) and fetched through the CORS proxy set up in index.html.
  */
 class WebPlaybackController(
     private val streamResolver: StreamResolver,
@@ -59,7 +61,35 @@ class WebPlaybackController(
     override val supportsVideoPlayback: Boolean get() = false
     override val supportsCasting: Boolean get() = false
 
-    private val audio = WebAudio(::onAudioEvent)
+    private val decks = List(2) { deck -> WebAudio { event, position, duration -> onAudioEvent(deck, event, position, duration) } }
+    private var activeDeck = 0
+    private val audio: WebAudio get() = decks[activeDeck]
+
+    private class PreparedTrack(
+        val song: SongItem,
+        val resource: PlaybackResource,
+        val deck: Int,
+    ) {
+        var ready = false
+    }
+
+    private var prepared: PreparedTrack? = null
+    private var preparingSong: SongItem? = null
+    private var prepareJob: Job? = null
+
+    private inner class Crossfade(
+        val outgoingDeck: Int,
+        val startMs: Long,
+        val endMs: Long,
+        val outgoingListening: ListeningRecord?,
+    ) {
+        var skip: PlaybackCrossfadeSkip? = null
+        var progress = 0f
+    }
+
+    private var crossfade: Crossfade? = null
+    private var crossfadeJob: Job? = null
+    private val clockOrigin = TimeSource.Monotonic.markNow()
     private val json = Json
 
     private var queue: List<SongItem> = emptyList()
@@ -323,12 +353,14 @@ class WebPlaybackController(
             snapshot.currentSong == null -> return
             snapshot.isPlaying -> {
                 audio.pause()
+                crossfade?.let { decks[it.outgoingDeck].pause() }
                 mutableState.update { it.copy(isPlaying = false) }
             }
             currentResource == null && loadJob?.isActive != true -> load(index, startPositionMs = position.value)
             else -> {
                 mutableState.update { it.copy(isPlaying = true) }
                 audio.play()
+                crossfade?.let { decks[it.outgoingDeck].play() }
             }
         }
     }
@@ -336,6 +368,7 @@ class WebPlaybackController(
     override fun seekTo(positionMs: Long) {
         if (guestLocked) return
         val target = positionMs.coerceAtLeast(0)
+        endCrossfade()
         audio.seek(target / 1000.0)
         position.value = target
         mutableState.update { it.copy(positionMs = target) }
@@ -344,6 +377,12 @@ class WebPlaybackController(
 
     override fun skipToNext() {
         if (guestLocked) return
+        // The incoming song is already current during a fade, so skipping finishes the fade instead of skipping it.
+        val fade = crossfade
+        if (fade != null) {
+            if (fade.skip == null) fade.skip = PlaybackCrossfadeSkip(fade.progress, clockMs())
+            return
+        }
         advance(userInitiated = true)
     }
 
@@ -359,13 +398,13 @@ class WebPlaybackController(
 
     override fun setPlaybackSpeed(speed: Float) {
         if (guestLocked) return
-        audio.setRate(speed.toDouble())
+        decks.forEach { it.setRate(speed.toDouble()) }
         mutableState.update { it.copy(playbackSpeed = speed) }
     }
 
     override fun setPlaybackVolume(volume: Float) {
         this.volume.value = volume.coerceIn(0f, 1f)
-        audio.setVolume(this.volume.value.toDouble())
+        decks.forEach { it.setVolume(this.volume.value.toDouble()) }
     }
 
     private fun advance(userInitiated: Boolean) {
@@ -396,6 +435,17 @@ class WebPlaybackController(
         refresh: Boolean = false,
     ) {
         val song = queue.getOrNull(queueIndex) ?: return
+        endCrossfade()
+        val ready = prepared?.takeIf { !refresh && startPositionMs == 0L && it.song === song }
+        if (ready != null) {
+            prepared = null
+            preparingSong = null
+            finishListening()
+            audio.stop()
+            startPrepared(ready, queueIndex, fadeIn = false)
+            return
+        }
+        discardPrepared()
         finishListening()
         index = queueIndex
         retriedCurrent = refresh
@@ -418,12 +468,7 @@ class WebPlaybackController(
                 bufferedPositionMs = 0L,
             )
         }
-        MediaSession.metadata(
-            title = song.title,
-            artist = song.artists.joinToString { it.name },
-            album = song.album?.name.orEmpty(),
-            artworkUrl = song.thumbnail.orEmpty(),
-        )
+        publishMetadata(song)
         loadJob =
             scope.launch {
                 val hints = song.toContentHints().withStreamCapabilities(allowHls = false, allowSabr = false, allowProgressive = true)
@@ -452,12 +497,21 @@ class WebPlaybackController(
                 }
                 audio.setRate(mutableState.value.playbackSpeed.toDouble())
                 audio.setVolume(volume.value.toDouble())
+                audio.setTransitionGain(1.0)
                 audio.load(proxiedMediaUrl(resource.url, json.encodeToString(resource.headers)), startPositionMs / 1000.0)
                 if (mutableState.value.isPlaying) audio.play()
                 listening = ListeningRecord(song)
                 if (queueIndex >= queue.lastIndex - 1) continueRecommendations()
             }
     }
+
+    private fun publishMetadata(song: SongItem) =
+        MediaSession.metadata(
+            title = song.title,
+            artist = song.artists.joinToString { it.name },
+            album = song.album?.name.orEmpty(),
+            artworkUrl = song.thumbnail.orEmpty(),
+        )
 
     private fun failCurrent() {
         mutableState.update { it.copy(isLoading = false, isPlaying = false, error = PlaybackError.STREAM_UNAVAILABLE) }
@@ -469,15 +523,22 @@ class WebPlaybackController(
     }
 
     private fun onAudioEvent(
+        deck: Int,
         event: String,
         positionSeconds: Double,
         durationSeconds: Double,
     ) {
+        if (deck != activeDeck) {
+            onInactiveDeckEvent(deck, event)
+            return
+        }
         val positionMs = (positionSeconds * 1000).toLong()
         when (event) {
             "timeupdate" -> {
                 position.value = positionMs
                 listening?.tick(playing = mutableState.value.isPlaying)
+                prepareUpcoming(positionMs)
+                maybeStartCrossfade(positionMs)
                 if (positionMs - lastStatePositionUpdate !in 0..999) {
                     lastStatePositionUpdate = positionMs
                     mutableState.update { it.copy(positionMs = positionMs) }
@@ -526,6 +587,193 @@ class WebPlaybackController(
             failCurrent()
         }
     }
+
+    // endregion
+
+    // region Crossfade
+
+    private fun onInactiveDeckEvent(
+        deck: Int,
+        event: String,
+    ) {
+        val fade = crossfade
+        val next = prepared
+        when {
+            fade != null && fade.outgoingDeck == deck ->
+                when (event) {
+                    "ended", "error" -> endCrossfade()
+                    "playing" -> fade.outgoingListening?.tick(playing = true)
+                    "pause" -> fade.outgoingListening?.tick(playing = false)
+                }
+            next != null && next.deck == deck ->
+                when (event) {
+                    "canplay" -> next.ready = true
+                    // preparingSong stays set, so a failed song is not retried; the normal load path takes over.
+                    "error" -> {
+                        prepared = null
+                        decks[deck].stop()
+                    }
+                }
+        }
+    }
+
+    // Matches advance(): the next queue item, then the first suggestion, then the queue start under repeat-all.
+    private fun upcomingSong(): SongItem? {
+        val state = mutableState.value
+        return when {
+            state.repeatMode == RepeatMode.ONE -> null
+            index < queue.lastIndex -> queue[index + 1]
+            state.suggestedTracks.isNotEmpty() -> state.suggestedTracks.first()
+            state.repeatMode == RepeatMode.ALL && queue.isNotEmpty() -> queue[0]
+            else -> null
+        }
+    }
+
+    private fun prepareUpcoming(positionMs: Long) {
+        if (crossfade != null || currentResource == null) return
+        val durationMs = mutableState.value.durationMs
+        val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + PREPARE_LEAD_MS
+        if (durationMs <= 0L || durationMs - positionMs > leadMs) return
+        val next = upcomingSong() ?: return
+        if (preparingSong === next) return
+        discardPrepared()
+        preparingSong = next
+        val deck = 1 - activeDeck
+        prepareJob =
+            scope.launch {
+                val hints = next.toContentHints().withStreamCapabilities(allowHls = false, allowSabr = false, allowProgressive = true)
+                val resource =
+                    try {
+                        streamResolver.resolve(next.id, hints, sourceSong = next)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Logger.w(TAG, "Could not prepare the next stream for ${next.id}", error)
+                        return@launch
+                    }
+                if (preparingSong !== next || !resource.isDirectFile) return@launch
+                prepared = PreparedTrack(next, resource, deck)
+                decks[deck].setRate(mutableState.value.playbackSpeed.toDouble())
+                decks[deck].setVolume(volume.value.toDouble())
+                decks[deck].setTransitionGain(0.0)
+                decks[deck].load(proxiedMediaUrl(resource.url, json.encodeToString(resource.headers)), 0.0)
+            }
+    }
+
+    private fun discardPrepared() {
+        prepareJob?.cancel()
+        prepareJob = null
+        preparingSong = null
+        prepared?.let { decks[it.deck].stop() }
+        prepared = null
+    }
+
+    private fun maybeStartCrossfade(positionMs: Long) {
+        val next = prepared?.takeIf { it.ready } ?: return
+        val current = queue.getOrNull(index) ?: return
+        if (crossfade != null || !mutableState.value.isPlaying) return
+        if (next.song !== upcomingSong()) {
+            discardPrepared()
+            return
+        }
+        val durationMs = mutableState.value.durationMs
+        val fadeMs =
+            playbackCrossfadeDurationMs(
+                enabled = Settings.shared.crossfadeEnabled,
+                preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
+                sameAlbum = songsShareAlbum(current, next.song),
+                configuredDurationMs = (Settings.shared.crossfadeDuration * 1000f).toLong(),
+                outgoingDurationMs = durationMs,
+                incomingDurationMs = preferredPlaybackDurationMs(next.resource.durationSeconds ?: next.song.duration, 0L),
+            )
+        if (fadeMs <= 0L || !shouldStartPlaybackCrossfade(positionMs, durationMs, fadeMs, incomingIsRendering = true)) return
+        val fade = Crossfade(activeDeck, startMs = positionMs, endMs = durationMs, outgoingListening = listening)
+        listening = null
+        prepared = null
+        preparingSong = null
+        crossfade = fade
+        // Like the other platforms, the incoming song becomes current when the fade starts.
+        startPrepared(next, queueIndexFor(next.song), fadeIn = true)
+        crossfadeJob =
+            scope.launch {
+                while (crossfade === fade) {
+                    updateCrossfade(fade)
+                    delay(CROSSFADE_TICK_MS)
+                }
+            }
+    }
+
+    private fun queueIndexFor(song: SongItem): Int =
+        when {
+            index < queue.lastIndex && queue[index + 1] === song -> index + 1
+            queue.firstOrNull() === song && mutableState.value.repeatMode == RepeatMode.ALL && index == queue.lastIndex -> 0
+            else -> {
+                setQueue(queue + song, index, mutableState.value.suggestedTracks.filterNot { it.id == song.id })
+                queue.lastIndex
+            }
+        }
+
+    private fun updateCrossfade(fade: Crossfade) {
+        val outgoingMs = (decks[fade.outgoingDeck].positionSeconds * 1000).toLong()
+        val positional = playbackCrossfadeProgress(fade.startMs, fade.endMs, outgoingMs)
+        val progress = fade.skip?.progress(clockMs(), mutableState.value.isPlaying)?.coerceAtLeast(positional) ?: positional
+        fade.progress = maxOf(fade.progress, progress)
+        if (fade.progress >= 1f) {
+            endCrossfade()
+            return
+        }
+        val (outgoingGain, incomingGain) = playbackCrossfadeGains(fade.progress)
+        decks[fade.outgoingDeck].setTransitionGain(outgoingGain.toDouble())
+        audio.setTransitionGain(incomingGain.toDouble())
+    }
+
+    /** Stops the outgoing deck of a running fade, if any, and leaves the current song at full volume. */
+    private fun endCrossfade() {
+        val fade = crossfade ?: return
+        crossfade = null
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        decks[fade.outgoingDeck].stop()
+        decks[fade.outgoingDeck].setTransitionGain(1.0)
+        audio.setTransitionGain(1.0)
+        fade.outgoingListening?.let(::recordListening)
+    }
+
+    private fun startPrepared(
+        next: PreparedTrack,
+        queueIndex: Int,
+        fadeIn: Boolean,
+    ) {
+        loadJob?.cancel()
+        ++loadGeneration
+        index = queueIndex
+        retriedCurrent = false
+        activeDeck = next.deck
+        currentResource = next.resource
+        position.value = 0L
+        buffered.value = 0L
+        lastStatePositionUpdate = 0L
+        mutableState.update {
+            it.copy(
+                currentSong = next.song,
+                currentQueueIndex = queueIndex,
+                positionMs = 0L,
+                durationMs = preferredPlaybackDurationMs(next.resource.durationSeconds ?: next.song.duration, 0L),
+                isLoading = !next.ready,
+                isPlaying = true,
+                error = null,
+                playbackResource = next.resource,
+                bufferedPositionMs = 0L,
+            )
+        }
+        publishMetadata(next.song)
+        audio.setTransitionGain(if (fadeIn) 0.0 else 1.0)
+        audio.play()
+        listening = ListeningRecord(next.song)
+        if (queueIndex >= queue.lastIndex - 1) continueRecommendations()
+    }
+
+    private fun clockMs(): Long = clockOrigin.elapsedNow().inWholeMilliseconds
 
     // endregion
 
@@ -603,6 +851,10 @@ class WebPlaybackController(
     private fun finishListening() {
         val record = listening ?: return
         listening = null
+        recordListening(record)
+    }
+
+    private fun recordListening(record: ListeningRecord) {
         val playTimeMs = record.finish()
         val song = record.song
         if (!isQualifiedLocalPlay(playTimeMs, Settings.shared.historyDuration, Settings.shared.pauseListenHistory)) return
@@ -635,5 +887,7 @@ class WebPlaybackController(
 
     private companion object {
         const val TAG = "WebPlayback"
+        const val PREPARE_LEAD_MS = 20_000L
+        const val CROSSFADE_TICK_MS = 40L
     }
 }

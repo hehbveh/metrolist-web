@@ -1,10 +1,12 @@
 package com.metrolist.shared.playback
 
-// One HTMLAudioElement plays every track. Its events reach Kotlin as (name, positionSeconds, durationSeconds).
+// One deck is one HTMLAudioElement. Crossfades overlap two decks. Events reach Kotlin as (name, positionSeconds, durationSeconds).
 internal class WebAudio(
     onEvent: (event: String, position: Double, duration: Double) -> Unit,
 ) {
     private val element: JsAny = createAudioElement(onEvent)
+    private var volume = 1.0
+    private var transitionGain = 1.0
 
     val positionSeconds: Double get() = audioCurrentTime(element)
 
@@ -25,22 +27,69 @@ internal class WebAudio(
 
     fun setRate(rate: Double) = audioSetRate(element, rate)
 
-    fun setVolume(volume: Double) = audioSetVolume(element, volume)
+    fun setVolume(volume: Double) {
+        this.volume = volume
+        audioSetGain(element, playbackOutputGain(volume.toFloat(), 1f, transitionGain.toFloat()).toDouble())
+    }
+
+    /** The crossfade share of this deck's output, multiplied with the user's volume. */
+    fun setTransitionGain(gain: Double) {
+        transitionGain = gain
+        setVolume(volume)
+    }
 }
 
+// iOS ignores HTMLMediaElement.volume, so there each deck plays through a Web Audio gain node; the proxy's CORS
+// headers let the element feed Web Audio. iOS also refuses play() from a timer for an element the user never started,
+// so the first tap plays a moment of silence on every idle deck before a crossfade needs it.
 private fun createAudioElement(onEvent: (String, Double, Double) -> Unit): JsAny =
     js(
         """(function(cb){
+        const output = window.__metrolistAudioOutput || (window.__metrolistAudioOutput = (() => {
+            const Context = window.AudioContext || window.webkitAudioContext;
+            const probe = new Audio();
+            probe.volume = 0.5;
+            const context = probe.volume === 0.5 || !Context ? null : new Context();
+            if (context && navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch (e) {} }
+            const state = { context, decks: [], silence: 'data:audio/wav;base64,UklGRuwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcgAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==' };
+            const unlock = () => {
+                if (context && context.state !== 'running') context.resume().catch(() => {});
+                state.decks.forEach((deck) => {
+                    if (deck.__metrolistUnlocked || deck.getAttribute('src')) return;
+                    deck.__metrolistUnlocked = true;
+                    deck.src = state.silence;
+                    const done = () => { if (deck.src === state.silence) { deck.removeAttribute('src'); deck.load(); } };
+                    const p = deck.play();
+                    if (p && p.then) p.then(() => { deck.pause(); done(); }, done); else done();
+                });
+            };
+            ['pointerdown', 'touchend', 'keydown'].forEach((name) => document.addEventListener(name, unlock, true));
+            return state;
+        })());
         const a = new Audio();
         a.preload = 'auto';
-        const report = (name) => cb(name, a.currentTime || 0, isFinite(a.duration) ? a.duration : 0);
+        if (output.context) {
+            const context = output.context;
+            a.crossOrigin = 'anonymous';
+            const gain = context.createGain();
+            context.createMediaElementSource(a).connect(gain).connect(context.destination);
+            a.__metrolistGain = (value) => gain.gain.setTargetAtTime(value, context.currentTime, 0.015);
+            a.__metrolistResume = () => { if (context.state !== 'running') context.resume().catch(() => {}); };
+        } else {
+            a.__metrolistGain = (value) => { a.volume = value; };
+            a.__metrolistResume = () => {};
+        }
+        output.decks.push(a);
+        const duration = () => isFinite(a.duration) ? a.duration : 0;
+        const report = (name) => { if (a.src !== output.silence) cb(name, a.currentTime || 0, duration()); };
         ['playing', 'pause', 'ended', 'waiting', 'canplay', 'durationchange', 'timeupdate', 'error', 'seeked']
             .forEach((name) => a.addEventListener(name, () => report(name)));
         a.addEventListener('progress', () => {
+            if (a.src === output.silence) return;
             const ranges = a.buffered;
             let end = 0;
             for (let i = 0; i < ranges.length; i++) if (ranges.start(i) <= a.currentTime + 1) end = Math.max(end, ranges.end(i));
-            cb('buffered', end, isFinite(a.duration) ? a.duration : 0);
+            cb('buffered', end, duration());
         });
         a.__metrolistReport = report;
         return a;
@@ -66,7 +115,13 @@ private fun audioLoad(
 
 // Autoplay policies reject play() until the page has seen a user gesture; report that as a pause.
 private fun audioPlay(element: JsAny): Unit =
-    js("""(function(){ const p = element.play(); if (p && p.catch) p.catch(() => element.__metrolistReport('blocked')); })()""")
+    js(
+        """(function(){
+        element.__metrolistResume();
+        const p = element.play();
+        if (p && p.catch) p.catch(() => element.__metrolistReport('blocked'));
+    })()""",
+    )
 
 private fun audioPause(element: JsAny): Unit = js("element.pause()")
 
@@ -82,10 +137,10 @@ private fun audioSetRate(
     rate: Double,
 ): Unit = js("(function(){ element.playbackRate = rate; element.preservesPitch = true; })()")
 
-private fun audioSetVolume(
+private fun audioSetGain(
     element: JsAny,
-    volume: Double,
-): Unit = js("(function(){ element.volume = Math.max(0, Math.min(1, volume)); })()")
+    gain: Double,
+): Unit = js("element.__metrolistGain(Math.max(0, Math.min(1, gain)))")
 
 // Builds the proxied stream URL; index.html owns the proxy configuration.
 internal fun proxiedMediaUrl(
