@@ -41,7 +41,7 @@ For local testing, run the proxy with `deno serve --port 8787 web/proxy/worker.j
 
 - The shared code is compiled unchanged. A few files that call SQLite synchronously are rewritten at build time to `suspend` calls, because the browser SQLite driver is asynchronous (`webSuspendSqliteSources` in `app/build.gradle.kts`).
 - The database is SQLite compiled to WebAssembly, running in a worker and stored in the browser's origin-private file system (`app/sqlite-worker`). Only one tab can hold it; a second tab falls back to an in-memory database.
-- Playback uses an HTML `<audio>` element with plain audio streams. SABR and HLS streams are not used.
+- Playback uses two HTML `<audio>` elements with plain audio streams: one plays the current song while the other buffers the next, which is how crossfade works. SABR and HLS streams are not used. On iOS, where element volume is fixed, the fades run through Web Audio.
 - InnerTubeX, QuackJS, Glyphmind and Swipe are built from source (`libs/`) because they publish no Wasm artifacts.
 
 ## Not available on the web
