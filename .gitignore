@@ -98,3 +98,4 @@ HANDOFF.md
 /*.flatpak
 web/.deps/
 web/.kotlin/
+web/proxy/.wrangler/
