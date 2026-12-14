@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
@@ -861,6 +862,9 @@ private fun hideAction(
     }
 }
 
+// Hosts that cannot store songs offline, such as browsers, hide every download entry.
+val LocalDownloadsSupported = staticCompositionLocalOf { true }
+
 @Composable
 internal fun downloadAction(
     state: MediaDownloadState,
@@ -870,6 +874,7 @@ internal fun downloadAction(
     onDownload: (() -> Unit)?,
     removeDownloadLabel: String? = null,
 ): PlayerMenuAction? {
+    if (!LocalDownloadsSupported.current) return null
     val downloadActionLabel = stringResource(Res.string.action_download)
     val downloadDescLabel = stringResource(Res.string.download_desc)
     val downloadingPercentLabel =

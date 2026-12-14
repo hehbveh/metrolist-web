@@ -1883,7 +1883,11 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
-                                    onClose = onClose.takeIf { useTwoPanesOnLargePortrait && screenWidth <= maxHeight },
+                                    onClose =
+                                        onClose.takeIf {
+                                            (useTwoPanesOnLargePortrait && screenWidth <= maxHeight) ||
+                                                LocalAlwaysShowPlayerCollapseButton.current
+                                        },
                                     overlayControls = landscapeOverlayControls,
                                 )
                             }

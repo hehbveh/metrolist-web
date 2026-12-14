@@ -38,6 +38,7 @@ import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import com.metrolist.shared.ui.sound.playMetroHonk
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -450,7 +451,7 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                                 add(SettingsChoice("TRACKS", stringResource(Res.string.tracks)))
                                 add(SettingsChoice("FAVORITES", stringResource(Res.string.favorites)))
                             }
-                            add(SettingsChoice("DOWNLOADS", stringResource(Res.string.downloads)))
+                            if (LocalDownloadsSupported.current) add(SettingsChoice("DOWNLOADS", stringResource(Res.string.downloads)))
                             add(SettingsChoice("ARTISTS", stringResource(Res.string.artists)))
                             add(SettingsChoice("ALBUMS", stringResource(Res.string.albums)))
                             add(SettingsChoice("PLAYLISTS", stringResource(Res.string.playlists)))

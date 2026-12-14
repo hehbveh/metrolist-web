@@ -15,6 +15,7 @@ import com.metrolist.shared.settings.resolveAppLanguageTag
 import com.metrolist.shared.utils.WebApplicationLog
 import com.metrolist.shared.web.downloadTextFile
 import com.metrolist.shared.web.isRightToLeft
+import com.metrolist.shared.web.reloadPage
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import org.jetbrains.compose.resources.ComposeEnvironment
 import org.jetbrains.compose.resources.DefaultComposeEnvironment
@@ -25,6 +26,7 @@ import org.jetbrains.compose.resources.LocalComposeEnvironment
 import org.jetbrains.compose.resources.RegionQualifier
 import org.jetbrains.compose.resources.ResourceEnvironment
 import org.jetbrains.compose.resources.ScriptQualifier
+import org.jetbrains.compose.resources.getSystemResourceEnvironment
 
 // The mobile UI calls these hooks "Ios" because iOS was its only host before the browser build.
 
@@ -87,6 +89,16 @@ actual fun rememberIosLogExportAction(
 
 actual fun applyIosAppLanguage(language: String) {
     Settings.shared.appLanguage = language
+    // Strings are preloaded for one language before the first frame (see Main.kt), so a switch starts over.
+    reloadPage()
+}
+
+/** The environment [IosAppearanceProvider] resolves resources with, so they can be loaded before the first frame. */
+@OptIn(ExperimentalResourceApi::class, InternalResourceApi::class)
+internal fun startupResourceEnvironment(): ResourceEnvironment {
+    val base = getSystemResourceEnvironment()
+    val languageTag = resolveAppLanguageTag(Settings.shared.appLanguage, LocaleList.current.map(Locale::toLanguageTag))
+    return appLanguageResourceEnvironment(languageTag, base) ?: base
 }
 
 @Composable

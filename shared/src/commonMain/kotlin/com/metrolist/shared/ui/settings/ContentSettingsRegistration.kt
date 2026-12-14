@@ -28,6 +28,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SongShareLink
 import com.metrolist.shared.settings.updateDefaultOpenTab
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -270,12 +271,14 @@ internal fun SettingsUiRegistryBuilder.registerContentSettings(host: SharedSetti
             ) {
                 settings.showLikedPlaylist = it
             }
-            switch(
-                "showDownloaded",
-                stringResource(Res.string.appearance_show_downloaded_playlist),
-                checked = settings.showDownloadedPlaylist,
-            ) {
-                settings.showDownloadedPlaylist = it
+            if (LocalDownloadsSupported.current) {
+                switch(
+                    "showDownloaded",
+                    stringResource(Res.string.appearance_show_downloaded_playlist),
+                    checked = settings.showDownloadedPlaylist,
+                ) {
+                    settings.showDownloadedPlaylist = it
+                }
             }
             switch(
                 "showTop",

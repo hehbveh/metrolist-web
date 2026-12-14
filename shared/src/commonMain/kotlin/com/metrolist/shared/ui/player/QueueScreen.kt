@@ -172,6 +172,7 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.icons.SongStatusIcons
 import com.metrolist.shared.ui.menu.ExpressiveSelectionMenu
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import com.metrolist.shared.ui.menu.cursorContextMenu
 import com.metrolist.shared.ui.menu.rememberCursorContextMenuState
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
@@ -446,7 +447,7 @@ fun QueueScreen(
                 },
                 PlayerMenuAction(MetrolistIcons.Outlined.Download, stringResource(Res.string.action_download)) {
                     onEvent(QueueEvent.DownloadSelected)
-                },
+                }.takeIf { LocalDownloadsSupported.current },
                 PlayerMenuAction(
                     MetrolistIcons.Outlined.Delete,
                     stringResource(Res.string.delete),

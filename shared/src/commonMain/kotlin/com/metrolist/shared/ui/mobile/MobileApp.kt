@@ -351,6 +351,7 @@ fun MobileApp(
     iosSettingsPageContent: @Composable (SettingsPageId, onDownloads: () -> Unit) -> Unit,
     formatHistoryMonth: (Long) -> String,
     deviceConnectManager: DeviceConnectManager? = null,
+    supportsListenTogether: Boolean = true,
     oauthCallbackUrls: Flow<String> = emptyFlow(),
     initialSettingsPage: SettingsPageId? = null,
     loginContent: @Composable (
@@ -1462,7 +1463,7 @@ fun MobileApp(
                                                     )
                                                 },
                                             onMessage = onSwipeFeedback,
-                                            listenTogetherManager = listenTogetherManager,
+                                            listenTogetherManager = listenTogetherManager.takeIf { supportsListenTogether },
                                             deviceConnect = deviceConnectSettingsHost,
                                             onCopyText = { _, text -> scope.launch { clipboard.setText(text) } },
                                             onShareText = playerServices::shareText,
@@ -2175,6 +2176,7 @@ fun MobileApp(
                                 lyricsShareAction,
                                 deviceConnectManager,
                                 supportsCasting = playbackController.supportsCasting,
+                                supportsVideoPlayback = playbackController.supportsVideoPlayback,
                             )
                         }
                     val playerUiState by playerViewModel.uiState.collectAsState()

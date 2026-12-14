@@ -3,6 +3,7 @@ package com.metrolist.shared
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.ComposeViewport
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -23,6 +25,10 @@ import com.metrolist.shared.auth.AuthManager
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.daos.DatabaseDao
 import com.metrolist.shared.db.getDatabaseBuilder
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.allPluralStringResources
+import com.metrolist.shared.generated.resources.allStringArrayResources
+import com.metrolist.shared.generated.resources.allStringResources
 import com.metrolist.shared.listentogether.ListenTogetherLogLevel
 import com.metrolist.shared.listentogether.ListenTogetherLogger
 import com.metrolist.shared.listentogether.ListenTogetherManager
@@ -46,10 +52,14 @@ import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.state.contentCountryCodes
 import com.metrolist.shared.state.coreModule
 import com.metrolist.shared.ui.listentogether.listenTogetherPresentationMessages
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import com.metrolist.shared.ui.mobile.MobileApp
+import com.metrolist.shared.ui.player.LocalAlwaysShowPlayerCollapseButton
 import com.metrolist.shared.ui.settings.SettingsChoice
+import com.metrolist.shared.ui.settings.startupResourceEnvironment
 import com.metrolist.shared.utils.ArtworkSizingInterceptor
 import com.metrolist.shared.utils.Logger
+import com.metrolist.shared.web.WebBackInput
 import com.metrolist.shared.web.browserLanguageTag
 import com.metrolist.shared.web.formatMonthYear
 import com.metrolist.shared.web.formatTimeOfDay
@@ -63,8 +73,14 @@ import kotlinx.browser.document
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.ResourceEnvironment
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.getStringArray
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
@@ -75,11 +91,23 @@ import kotlin.time.TimeSource
 fun main() {
     initializeWebPlatform()
     configureWebImageLoader()
-    ComposeViewport(requireNotNull(document.body)) {
-        LaunchedEffect(Unit) { hideLoadingScreen() }
-        MetrolistWebApp()
+    MainScope().launch {
+        preloadStringResources(startupResourceEnvironment())
+        ComposeViewport(requireNotNull(document.body)) {
+            LaunchedEffect(Unit) { hideLoadingScreen() }
+            MetrolistWebApp()
+        }
     }
 }
+
+// Browser resource reads are asynchronous, so an uncached stringResource is empty for its first frame.
+// Lists keyed by titles then crash on duplicate empty keys; a warm cache makes every lookup synchronous.
+private suspend fun preloadStringResources(environment: ResourceEnvironment) =
+    coroutineScope {
+        Res.allStringResources.values.forEach { launch { runCatching { getString(environment, it) } } }
+        Res.allPluralStringResources.values.forEach { launch { runCatching { getPluralString(environment, it, 1) } } }
+        Res.allStringArrayResources.values.forEach { launch { runCatching { getStringArray(environment, it) } } }
+    }
 
 private fun initializeWebPlatform() {
     startKoin {
@@ -97,6 +125,8 @@ private fun initializeWebPlatform() {
     LastFM.sessionKey = Settings.shared.lastFmSession.ifBlank { null }
     ScrobbleSessions.restorePersistedAccounts()
     AuthManager().restorePersistedSession()
+    // The Listen Together server refuses browser WebSocket handshakes with 403, so the web build keeps it off.
+    Settings.shared.listenTogetherEnabled = false
     if (defaultOpenTabRoot(Settings.shared.defaultOpenTab) == "LIBRARY") {
         Settings.shared.libraryFilter = LibraryFilterType.DEFAULT
     }
@@ -179,37 +209,49 @@ private fun MetrolistWebApp() {
     val systemCountry = remember(systemLanguage) { closestContentCountry(systemLanguage) }
     val localeChoices = remember(systemLanguage) { webContentLocaleChoices(systemLanguage) }
     val playerServices = remember { WebPlayerPlatformServices() }
+    val backDispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    DisposableEffect(backDispatcher) {
+        val input = WebBackInput()
+        backDispatcher?.addInput(input)
+        onDispose { backDispatcher?.removeInput(input) }
+    }
 
     Box(Modifier.fillMaxSize()) {
-        MobileApp(
-            database = database,
-            playbackController = playbackController,
-            listenTogetherManager = listenTogetherManager,
-            playerServices = playerServices,
-            lyricsShareAction = { null },
-            onExportStatistics = { false },
-            onPickPlaylistCover = { null },
-            onSavePlaylistCover = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
-            touchExplorationEnabled = false,
-            resolveAndPlayVideo = { false },
-            systemCountry = systemCountry,
-            systemLanguage = systemLanguage,
-            contentLanguageChoices = localeChoices.first,
-            contentCountryChoices = localeChoices.second,
-            appLanguageChoices = localeChoices.first,
-            storageTotalBytes = null,
-            storageFreeBytes = null,
-            onRemoveDownloads = { 0 },
-            onDownloadSongs = { 0 },
-            onDownloadPlaylist = { 0 },
-            onRemovePlaylistDownloads = { _, _ -> 0 },
-            iosSettingsPageContent = { _, _ -> },
-            formatHistoryMonth = { formatMonthYear(browserLanguageTag(), it.toDouble()) },
-            loginContent = { _, _, _, onTokenLogin ->
-                // Google sign-in needs an embedded browser; the web build signs in by pasting cookies instead.
-                LaunchedEffect(Unit) { onTokenLogin() }
-            },
-        )
+        CompositionLocalProvider(
+            LocalAlwaysShowPlayerCollapseButton provides true,
+            LocalDownloadsSupported provides false,
+        ) {
+            MobileApp(
+                database = database,
+                playbackController = playbackController,
+                listenTogetherManager = listenTogetherManager,
+                playerServices = playerServices,
+                lyricsShareAction = { null },
+                onExportStatistics = { false },
+                onPickPlaylistCover = { null },
+                onSavePlaylistCover = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
+                touchExplorationEnabled = false,
+                resolveAndPlayVideo = { false },
+                systemCountry = systemCountry,
+                systemLanguage = systemLanguage,
+                contentLanguageChoices = localeChoices.first,
+                contentCountryChoices = localeChoices.second,
+                appLanguageChoices = localeChoices.first,
+                storageTotalBytes = null,
+                storageFreeBytes = null,
+                onRemoveDownloads = { 0 },
+                onDownloadSongs = { 0 },
+                onDownloadPlaylist = { 0 },
+                onRemovePlaylistDownloads = { _, _ -> 0 },
+                iosSettingsPageContent = { _, _ -> },
+                supportsListenTogether = false,
+                formatHistoryMonth = { formatMonthYear(browserLanguageTag(), it.toDouble()) },
+                loginContent = { _, _, _, onTokenLogin ->
+                    // Google sign-in needs an embedded browser; the web build signs in by pasting cookies instead.
+                    LaunchedEffect(Unit) { onTokenLogin() }
+                },
+            )
+        }
     }
 }
 

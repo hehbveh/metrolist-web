@@ -21,6 +21,9 @@ data class PlayerArtworkCrossfade(
     val progress: Float get() = progressProvider()
 }
 
+// Hosts without a swipe-down gesture, such as browsers, need the collapse button in every landscape layout.
+val LocalAlwaysShowPlayerCollapseButton = staticCompositionLocalOf { false }
+
 @Stable
 interface PlayerPlatform {
     val supportsPictureInPicture: Boolean

@@ -147,6 +147,7 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.icons.SongStatusIcons
 import com.metrolist.shared.ui.menu.ExpressiveSelectionMenu
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import com.metrolist.shared.ui.menu.trackPressPosition
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.LocalRootContentActive
@@ -779,6 +780,7 @@ private fun LibraryHeader(
     val sortingFilter = selectedFilter?.let { LibraryFilterType.valueOf(it.name) } ?: LibraryFilterType.ALL
     val sorting = Settings.shared.librarySorting(sortingFilter)
     val ascending = sorting.direction == SortDirection.ASCENDING
+    val downloadsSupported = LocalDownloadsSupported.current
     val filterOptions =
         when {
             selectedFilter == LibraryFilter.ALBUMS -> {
@@ -791,7 +793,11 @@ private fun LibraryHeader(
 
             else -> {
                 LibraryFilter.entries
-                    .filterNot { it == LibraryFilter.TRACKS || (it == LibraryFilter.PODCASTS && Settings.shared.hidePodcasts) } +
+                    .filterNot {
+                        it == LibraryFilter.TRACKS ||
+                            (it == LibraryFilter.PODCASTS && Settings.shared.hidePodcasts) ||
+                            (it == LibraryFilter.DOWNLOADED && !downloadsSupported)
+                    } +
                     LibraryFilter.TRACKS
             }
         }

@@ -118,6 +118,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.CollectionFilterBarText
 import com.metrolist.shared.ui.components.PlaylistOrderControlsText
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.menu.LocalDownloadsSupported
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -206,7 +207,7 @@ fun libraryAutoPlaylists(hasNewUploads: Boolean = false): List<LibraryAutoPlayli
                     ),
                 )
             }
-            if (Settings.shared.showDownloadedPlaylist) {
+            if (Settings.shared.showDownloadedPlaylist && LocalDownloadsSupported.current) {
                 add(
                     LibraryAutoPlaylist(
                         "downloaded",

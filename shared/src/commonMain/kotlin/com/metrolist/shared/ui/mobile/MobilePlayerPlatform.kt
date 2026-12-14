@@ -82,12 +82,12 @@ internal class MobilePlayerPlatform(
     private val shareLyrics: @Composable (PlayerViewModel) -> ((String) -> Unit)?,
     private val deviceConnect: DeviceConnectManager? = null,
     supportsCasting: Boolean,
+    override val supportsVideoPlayback: Boolean,
 ) : PlayerPlatform {
     @Composable
     override fun lyricsShareAction(viewModel: PlayerViewModel): ((String) -> Unit)? = shareLyrics(viewModel)
 
     override val supportsPictureInPicture = false
-    override val supportsVideoPlayback = true
     override val supportsCasting = supportsCasting || deviceConnect != null
 
     @Composable
