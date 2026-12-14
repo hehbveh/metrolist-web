@@ -46,4 +46,4 @@ For local testing, run the proxy with `deno serve --port 8787 web/proxy/worker.j
 
 ## Not available on the web
 
-Downloads and offline playback, Google sign-in (sign in by pasting cookies instead), casting, Device Connect, music videos and video canvases, the Wrapped soundtrack, YouTube history import and custom playlist covers. Listen Together sends its messages uncompressed (it still reads compressed ones).
+Downloads and offline playback, Google sign-in (sign in by pasting cookies instead), casting, Device Connect, music videos and video canvases, the Wrapped soundtrack, YouTube history import and custom playlist covers. Listen Together is hidden because its server refuses browser connections with 403.
