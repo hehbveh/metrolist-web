@@ -23,7 +23,7 @@ If you host the site somewhere other than `https://hehbveh.github.io`, add that 
 
 The worker uses only the standard fetch API, so it also runs on Deno: `deno serve --port 8787 web/proxy/worker.js`.
 
-Stream URLs from YouTube are tied to the IP address that requested them. The proxy requests both the stream URL and the audio, so this normally works. If playback fails with HTTP 403 while browsing still works, the proxy's outgoing IP changed between the two requests. Running the proxy on a host with a fixed IP (Deno on a VPS or your own machine) avoids that.
+Stream URLs from YouTube are tied to the IP address that requested them. The proxy requests both the stream URL and the audio, so this normally works. YouTube also rate-limits some Cloudflare addresses, which shows up as HTTP 429 responses in the browser console. If playback fails with 403 or 429 while browsing still works, running the proxy on a host with a fixed IP (Deno on a VPS or your own machine) avoids both.
 
 ## Building locally
 
@@ -46,4 +46,4 @@ For local testing, run the proxy with `deno serve --port 8787 web/proxy/worker.j
 
 ## Not available on the web
 
-Downloads and offline playback, Google sign-in (sign in by pasting cookies instead), casting, Device Connect, music videos and video canvases, the Wrapped soundtrack, YouTube history import, custom playlist covers, and gzip compression in Listen Together. Some lyrics providers block browser requests and return nothing.
+Downloads and offline playback, Google sign-in (sign in by pasting cookies instead), casting, Device Connect, music videos and video canvases, the Wrapped soundtrack, YouTube history import and custom playlist covers. Listen Together sends its messages uncompressed (it still reads compressed ones).
