@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.js.webpack.KotlinWebpack
 import java.io.File
 import java.util.Locale
 import java.util.Properties
@@ -182,6 +183,15 @@ val webPortableSources =
         from(sharedDir.resolve("src/iosMain/kotlin")) { include(portableIosActuals) }
         into(layout.buildDirectory.dir("generated/source/portable/kotlin"))
     }
+
+// Yarn copies the local worker package into node_modules once, and webpack's cache key does not cover it.
+val sqliteWorkerDir = project.file("sqlite-worker")
+rootProject.tasks.matching { it.name == "kotlinWasmNpmInstall" }.configureEach {
+    inputs.dir(sqliteWorkerDir).withPropertyName("metrolistSqliteWorker")
+}
+tasks.withType<KotlinWebpack>().configureEach {
+    inputs.dir(sqliteWorkerDir).withPropertyName("metrolistSqliteWorker")
+}
 
 val webIcon =
     tasks.register<Copy>("webIcon") {
